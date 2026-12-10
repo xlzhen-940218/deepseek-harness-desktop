@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -143,6 +143,23 @@ export function prepareWindowsNode({
   copyFileSync(licensePath, licenseOutputPath)
 }
 
+const bundledToolScriptNames = ['pnpm', 'npm']
+
+export function normalizePosixLauncher(source) {
+  return source.replaceAll('\r\n', '\n')
+}
+
+export function prepareBundledToolScripts({ base = root } = {}) {
+  for (const name of bundledToolScriptNames) {
+    const target = path.join(base, 'assets', 'bin', name)
+    if (!existsSync(target)) continue
+    const source = readFileSync(target, 'utf8')
+    const normalized = normalizePosixLauncher(source)
+    if (normalized !== source) writeFileSync(target, normalized)
+    chmodSync(target, 0o755)
+  }
+}
+
 function isMainModule() {
   return process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 }
@@ -153,5 +170,6 @@ if (isMainModule()) {
     if (existsSync(appBootPath)) prepareAppBootRootInclude(appBootPath)
   }
   prepareDshManifest()
+  prepareBundledToolScripts()
   prepareWindowsNode()
 }

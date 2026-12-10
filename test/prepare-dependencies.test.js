@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   encodeWindowsOpenCommand,
+  normalizePosixLauncher,
   patchDshManifest,
   patchWindowsPathOpener,
 } from '../scripts/prepare-dependencies.mjs'
@@ -35,6 +37,19 @@ test('dependency patch fails loudly when upstream implementation drifts', () => 
     () => patchWindowsPathOpener('async function openWindowsPath() {}'),
     /Expected exactly one/,
   )
+})
+
+test('bundled POSIX launchers are shipped with LF endings and no DSH_ variables', () => {
+  for (const name of ['pnpm', 'npm']) {
+    const source = readFileSync(new URL(`../assets/bin/${name}`, import.meta.url), 'utf8')
+    assert.equal(source.includes('\r'), false)
+    assert.match(source, /HARNESS_DESKTOP_NODE_EXECUTABLE/)
+    assert.doesNotMatch(source, /DSH_DESKTOP_/)
+  }
+})
+
+test('POSIX launcher normalization removes CRLF endings', () => {
+  assert.equal(normalizePosixLauncher('#!/bin/sh\r\nexec node\r\n'), '#!/bin/sh\nexec node\n')
 })
 
 test('DSH dependency fallback includes the bundled plugin market', () => {

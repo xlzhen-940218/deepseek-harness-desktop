@@ -23,10 +23,6 @@ export function resolveBundledToolDirectory() {
   return fileURLToPath(new URL('../assets/bin', import.meta.url))
 }
 
-export function resolveBundledPnpmEntry() {
-  return unpackedPath(fileURLToPath(new URL('../node_modules/pnpm/bin/pnpm.cjs', import.meta.url)))
-}
-
 export function resolveWindowsPickerPatch() {
   return fileURLToPath(new URL('../config/windows-directory-picker.patch.yml', import.meta.url))
 }
@@ -81,7 +77,6 @@ export function buildDshEnvironment(environment, {
   platform = process.platform,
   nodeExecutable,
   bundledToolDirectory = resolveBundledToolDirectory(),
-  bundledPnpmEntry = resolveBundledPnpmEntry(),
 } = {}) {
   const pathKey = platform === 'win32'
     ? Object.keys(environment).find((key) => key.toLowerCase() === 'path') ?? 'Path'
@@ -90,8 +85,7 @@ export function buildDshEnvironment(environment, {
   return {
     ...environment,
     [pathKey]: [bundledToolDirectory, environment[pathKey]].filter(Boolean).join(separator),
-    DSH_DESKTOP_NODE_EXECUTABLE: nodeExecutable,
-    DSH_DESKTOP_PNPM_CLI: bundledPnpmEntry,
+    HARNESS_DESKTOP_NODE_EXECUTABLE: nodeExecutable,
     ...(platform === 'win32' ? {} : { ELECTRON_RUN_AS_NODE: '1' }),
   }
 }

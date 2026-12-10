@@ -1,2 +1,31 @@
 #!/bin/sh
-exec "$DSH_DESKTOP_NODE_EXECUTABLE" "$DSH_DESKTOP_PNPM_CLI" "$@"
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+app_dir=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+
+resolve_node() {
+  if [ -n "${HARNESS_DESKTOP_NODE_EXECUTABLE:-}" ] && [ -x "$HARNESS_DESKTOP_NODE_EXECUTABLE" ]; then
+    printf '%s\n' "$HARNESS_DESKTOP_NODE_EXECUTABLE"
+    return 0
+  fi
+  if command -v node >/dev/null 2>&1; then
+    command -v node
+    return 0
+  fi
+  if [ -x "$app_dir/../../deepseek-harness" ]; then
+    printf '%s\n' "$app_dir/../../deepseek-harness"
+    return 0
+  fi
+  return 1
+}
+
+if ! node_executable=$(resolve_node); then
+  echo "deepseek-harness-desktop: Node.js runtime not found; cannot launch pnpm." >&2
+  exit 127
+fi
+
+PATH="$script_dir:$PATH"
+export PATH ELECTRON_RUN_AS_NODE=1
+
+exec "$node_executable" "$app_dir/node_modules/pnpm/bin/pnpm.cjs" "$@"

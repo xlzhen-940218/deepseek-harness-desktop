@@ -8,7 +8,6 @@ import {
   extractReadyUrl,
   resolveDshEntry,
   resolvePluginMarketPatch,
-  resolveBundledPnpmEntry,
   resolveBundledToolDirectory,
   resolveWindowsHiddenConsoleLauncher,
   resolveWindowsNodeExecutable,
@@ -143,7 +142,7 @@ test('buildDshCommand starts Electron directly on other platforms', () => {
   })
 })
 
-test('buildDshEnvironment exposes the bundled pnpm wrapper on macOS and Linux', () => {
+test('buildDshEnvironment exposes the bundled tool wrapper on macOS and Linux', () => {
   assert.deepEqual(buildDshEnvironment({
     PATH: '/usr/bin',
     NODE_OPTIONS: '--trace-warnings',
@@ -151,34 +150,29 @@ test('buildDshEnvironment exposes the bundled pnpm wrapper on macOS and Linux', 
     platform: 'darwin',
     nodeExecutable: '/app/DeepSeek Harness',
     bundledToolDirectory: '/app/assets/bin',
-    bundledPnpmEntry: '/app/node_modules/pnpm/bin/pnpm.cjs',
   }), {
     PATH: '/app/assets/bin:/usr/bin',
     NODE_OPTIONS: '--trace-warnings',
-    DSH_DESKTOP_NODE_EXECUTABLE: '/app/DeepSeek Harness',
-    DSH_DESKTOP_PNPM_CLI: '/app/node_modules/pnpm/bin/pnpm.cjs',
+    HARNESS_DESKTOP_NODE_EXECUTABLE: '/app/DeepSeek Harness',
     ELECTRON_RUN_AS_NODE: '1',
   })
 })
 
-test('buildDshEnvironment exposes the bundled pnpm wrapper on Windows', () => {
+test('buildDshEnvironment exposes the bundled tool wrapper on Windows', () => {
   assert.deepEqual(buildDshEnvironment({
     Path: 'C:\\Windows\\System32',
   }, {
     platform: 'win32',
     nodeExecutable: 'C:\\app\\dsh-node.exe',
     bundledToolDirectory: 'C:\\app\\assets\\bin',
-    bundledPnpmEntry: 'C:\\app\\node_modules\\pnpm\\bin\\pnpm.cjs',
   }), {
     Path: 'C:\\app\\assets\\bin;C:\\Windows\\System32',
-    DSH_DESKTOP_NODE_EXECUTABLE: 'C:\\app\\dsh-node.exe',
-    DSH_DESKTOP_PNPM_CLI: 'C:\\app\\node_modules\\pnpm\\bin\\pnpm.cjs',
+    HARNESS_DESKTOP_NODE_EXECUTABLE: 'C:\\app\\dsh-node.exe',
   })
 })
 
-test('bundled pnpm paths point to packaged runtime assets', () => {
+test('bundled tool directory points to packaged runtime assets', () => {
   assert.equal(resolveBundledToolDirectory().endsWith(path.join('assets', 'bin')), true)
-  assert.equal(resolveBundledPnpmEntry().endsWith(path.join('node_modules', 'pnpm', 'bin', 'pnpm.cjs')), true)
 })
 
 test('resolveWindowsHiddenConsoleLauncher points to the packaged launcher', () => {

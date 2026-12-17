@@ -1,0 +1,187 @@
+name: Auto Release
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional @deepseek-ai/dsh version (defaults to npm latest)
+        required: false
+        type: string
+      force:
+        description: Force a rebuild even when no new DeepSeek Harness version is found
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      version: ${{ steps.decide.outputs.version }}
+      dsh: ${{ steps.decide.outputs.dsh }}
+      sha: ${{ steps.decide.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check for a new DeepSeek Harness release
+        id: sync
+        env:
+          DSH_TARGET_VERSION: ${{ inputs.version }}
+        run: npm run sync:upstream
+
+      - name: Bump desktop patch version
+        id: bump
+        if: steps.sync.outputs.updated == 'true'
+        run: |
+          node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json","utf8"));const parts=p.version.split(".").map(Number);parts[2]+=1;p.version=parts.join(".");fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          npm install --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+          echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+
+      - name: Commit dependency update
+        id: commit
+        if: steps.sync.outputs.updated == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json README.md README.zh-CN.md
+          git commit -m "chore: release v${{ steps.bump.outputs.version }} with DeepSeek Harness ${{ steps.sync.outputs.target_version }}"
+          git push origin "HEAD:${{ github.ref_name }}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Decide whether to build
+        id: decide
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+          UPDATED: ${{ steps.sync.outputs.updated }}
+          TARGET_DSH: ${{ steps.sync.outputs.target_version }}
+          BUMPED_VERSION: ${{ steps.bump.outputs.version }}
+          RELEASE_SHA: ${{ steps.commit.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(node -p "require('./package.json').version")
+          version=${BUMPED_VERSION:-$current}
+          if [ "$UPDATED" = "true" ] || [ "$FORCE" = "true" ]; then
+            build=true
+          elif gh release view "v$version" > /dev/null 2>&1; then
+            build=false
+          else
+            build=true
+          fi
+          sha=${RELEASE_SHA:-$(git rev-parse HEAD)}
+          dsh=${TARGET_DSH:-$(node -p "require('./package.json').dependencies['@deepseek-ai/dsh']")}
+          {
+            echo "build=$build"
+            echo "version=$version"
+            echo "dsh=$dsh"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            deb_arch: amd64
+          - arch: arm64
+            deb_arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          args="--ignore-scripts --legacy-peer-deps --no-audit --no-fund"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            args="$args --cpu=arm64 --os=linux --libc=glibc"
+          fi
+          npm ci $args
+
+      - name: Prepare bundled runtime
+        run: node scripts/prepare-dependencies.mjs
+
+      - name: Drop host node-pty output before cross build
+        if: matrix.arch == 'arm64'
+        run: rm -rf node_modules/node-pty/build
+
+      - name: Build deb
+        run: |
+          extra=""
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            extra="-c.npmRebuild=false"
+          fi
+          npx electron-builder --linux deb --${{ matrix.arch }} --publish never $extra
+
+      - name: Verify deb architecture
+        run: |
+          deb=$(ls dist/*.deb)
+          arch=$(dpkg-deb -f "$deb" Architecture)
+          test "$arch" = "${{ matrix.deb_arch }}"
+          ls -l "$deb"
+
+      - name: Smoke test bundled dsh
+        if: matrix.arch == 'x64'
+        run: |
+          set +e
+          timeout 45 env ELECTRON_RUN_AS_NODE=1 ./dist/linux-unpacked/deepseek-harness \
+            --expose-internals ./dist/linux-unpacked/resources/app/node_modules/@deepseek-ai/dsh/lib/bin.js \
+            --profile web \
+            --patch ./dist/linux-unpacked/resources/app/config/plugin-market.patch.yml \
+            --host 127.0.0.1 --port 0 --no-open > /tmp/dsh-smoke.log 2>&1
+          cat /tmp/dsh-smoke.log
+          grep -q 'dsh web: http://127.0.0.1:' /tmp/dsh-smoke.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb-${{ matrix.deb_arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    needs: [resolve, build]
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-deb-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "v${{ needs.resolve.outputs.version }}" dist/*.deb \
+            --repo "${{ github.repository }}" \
+            --target "${{ needs.resolve.outputs.sha }}" \
+            --title "DeepSeek Harness Desktop v${{ needs.resolve.outputs.version }} (DSH ${{ needs.resolve.outputs.dsh }})" \
+            --notes "Linux deb packages for amd64 and arm64. Bundles DeepSeek Harness ${{ needs.resolve.outputs.dsh }}."

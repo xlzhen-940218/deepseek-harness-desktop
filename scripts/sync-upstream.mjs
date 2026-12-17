@@ -167,7 +167,7 @@ function sync() {
 
   execFileSync(
     'npm',
-    ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'],
+    ['install', '--package-lock-only', '--ignore-scripts', '--legacy-peer-deps', '--no-audit', '--no-fund'],
     { cwd: root, stdio: 'inherit' },
   )
 
